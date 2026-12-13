@@ -75,6 +75,22 @@ class PesananController extends Controller
             'Tagihan pembayaran dibuat.', route('pesanan.bayar', $id));
     }
 
+
+    /** Pembeli memasang kode voucher pada pesanan yang belum dibayar. */
+    public function pakaiVoucher(Request $request, int $id)
+    {
+        $data = $request->validate(['voucher' => 'required|string|max:30'], ['voucher.required' => 'Masukkan kode voucher.']);
+
+        return $this->aksi(fn () => $this->svc->pakaiVoucher($request->user(), $id, $data['voucher']),
+            'Voucher berhasil dipasang.', route('pesanan.bayar', $id));
+    }
+
+    public function hapusVoucher(Request $request, int $id)
+    {
+        return $this->aksi(fn () => $this->svc->hapusVoucher($request->user(), $id),
+            'Voucher dilepas.', route('pesanan.bayar', $id));
+    }
+
     /** Simulasi notifikasi bank/QRIS (pengganti webhook payment gateway di lingkungan demo). */
     public function simulasi(Request $request, int $id)
     {
@@ -93,15 +109,22 @@ class PesananController extends Controller
     /** Penjual menerima (atur SafeZone & jadwal) atau menolak pesanan. */
     public function respon(Request $request, int $id)
     {
+                $lain = $request->input('safezone_id') === '__lainnya__';
         $data = $request->validate([
             'terima' => 'required|in:0,1',
-            'safezone_id' => 'nullable|required_if:terima,1|integer',
+            'safezone_id' => ['nullable', 'required_if:terima,1', $lain ? 'in:__lainnya__' : 'integer'],
+            'titik_lainnya' => [$lain ? 'required' : 'nullable', 'string', 'min:3', 'max:150'],
             'jadwal' => 'nullable|required_if:terima,1|date',
             'alasan' => 'nullable|string|max:200',
+        ], [
+            'titik_lainnya.required' => 'Tulis nama lokasi serah terima (min. 3 karakter).',
+            'titik_lainnya.min' => 'Nama lokasi minimal 3 karakter.',
         ]);
         $jadwal = !empty($data['jadwal']) ? date('Y-m-d H:i:s', strtotime($data['jadwal'])) : null;
+        $safezoneId = $lain ? null : ($data['safezone_id'] ?? null);
+        $titik = $lain ? $data['titik_lainnya'] : null;
 
-        return $this->aksi(fn () => $this->svc->respon($request->user(), $id, (bool) $data['terima'], $data['safezone_id'] ?? null, $jadwal, $data['alasan'] ?? null),
+        return $this->aksi(fn () => $this->svc->respon($request->user(), $id, (bool) $data['terima'], $safezoneId, $jadwal, $data['alasan'] ?? null, $titik),
             $data['terima'] ? 'Pesanan diterima. Jadwal serah terima di SafeZone telah ditetapkan.' : 'Pesanan ditolak, dana dikembalikan ke pembeli.',
             route('pesanan.show', $id));
     }

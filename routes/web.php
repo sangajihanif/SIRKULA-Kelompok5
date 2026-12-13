@@ -81,6 +81,8 @@ Route::middleware('auth')->group(function () {
             Route::get('/pesanan/{id}', [PesananController::class, 'show'])->whereNumber('id')->name('pesanan.show');
             Route::get('/pesanan/{id}/bayar', [PesananController::class, 'bayar'])->whereNumber('id')->name('pesanan.bayar');
             Route::post('/pesanan/{id}/bayar', [PesananController::class, 'buatPembayaran'])->whereNumber('id')->name('pesanan.bayar.store');
+            Route::post('/pesanan/{id}/voucher', [PesananController::class, 'pakaiVoucher'])->name('pesanan.voucher');
+            Route::delete('/pesanan/{id}/voucher', [PesananController::class, 'hapusVoucher'])->name('pesanan.voucher.hapus');
             Route::post('/pembayaran/{id}/simulasi', [PesananController::class, 'simulasi'])->whereNumber('id')->name('pembayaran.simulasi');
             Route::post('/pesanan/{id}/batal', [PesananController::class, 'batal'])->whereNumber('id')->name('pesanan.batal');
             Route::post('/pesanan/{id}/respon', [PesananController::class, 'respon'])->whereNumber('id')->name('pesanan.respon');
