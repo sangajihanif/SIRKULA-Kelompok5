@@ -10,6 +10,9 @@
         $idx = array_search($order->status, $urutan, true);
         $h = $order->handover;
         $bayarAktif = $order->payments->where('status', 'PENDING')->sortByDesc('payment_id')->first();
+                $usulanTitik = $order->items->first()?->listing?->titik_cod_lainnya;
+        $pilihZone = old('safezone_id', $order->safezone_id ?: ($usulanTitik ? '__lainnya__' : ''));
+        $teksTitik = old('titik_lainnya', $usulanTitik);
     @endphp
     <div class="container">
         @include('layouts.partials.page-title', [
@@ -80,10 +83,13 @@
                         <form action="{{ route('pesanan.respon', $order->order_id) }}" method="POST" class="mb-3">
                             @csrf
                             <input type="hidden" name="terima" value="1">
-                            <label class="form-label text-small">SafeZone serah terima</label>
-                            <select name="safezone_id" class="form-select mb-2" required>
-                                @foreach ($safezones as $z)<option value="{{ $z->safezone_id }}" @selected((int) $order->safezone_id === (int) $z->safezone_id)>{{ $z->nama_lokasi }} ({{ Fmt::label($z->jenis) }})</option>@endforeach
+                                                        <label class="form-label text-small">SafeZone serah terima</label>
+                            <select name="safezone_id" id="selSafezone" class="form-select mb-1" required>
+                                @foreach ($safezones as $z)<option value="{{ $z->safezone_id }}" @selected((string) $pilihZone === (string) $z->safezone_id)>{{ $z->nama_lokasi }} ({{ Fmt::label($z->jenis) }})</option>@endforeach
+                                <option value="__lainnya__" @selected($pilihZone === '__lainnya__')>+ Lainnya (tulis sendiri)</option>
                             </select>
+                            <input type="hidden" name="titik_lainnya" id="valTitik" value="{{ $teksTitik }}">
+                            <div class="text-small text-warning mb-2 d-none" id="noteTitik"></div>
                             <label class="form-label text-small">Jadwal</label>
                             <input type="datetime-local" name="jadwal" class="form-control mb-2" min="{{ now()->addMinutes(5)->format('Y-m-d\TH:i') }}" required>
                             <button class="btn btn-primary w-100">Terima Permintaan</button>
@@ -102,6 +108,7 @@
                     @if ($order->status === 'MENUNGGU_SERAH_TERIMA' && $h)
                         <div class="escrow-note p-2 mb-3 text-small">
                             <strong>{{ $h->safezone->nama_lokasi }}</strong> ({{ Fmt::label($h->safezone->jenis) }})<br>{{ $h->safezone->alamat }}<br>Jadwal: <strong>{{ Fmt::tglJam($h->jadwal) }}</strong>
+                            @if (!$h->safezone->is_verified)<div class="text-warning mt-1">⚠ Lokasi ini diusulkan penjual dan belum SafeZone Verified. Pastikan Anda nyaman sebelum hadir.</div>@endif
                         </div>
                         <div class="text-small mb-2">Pembeli {!! $h->dikonfirmasi_pembeli ? '✅ hadir' : '⏳ belum' !!} · Penjual {!! $h->dikonfirmasi_penjual ? '✅ hadir' : '⏳ belum' !!}</div>
                         @if (($pembeli && !$h->dikonfirmasi_pembeli) || (!$pembeli && !$h->dikonfirmasi_penjual))
@@ -164,3 +171,76 @@
         </div>
     </div>
 @endsection
+
+@if ($order->status === 'DIBAYAR' && $sebagai === 'penjual')
+@push('modals')
+<div class="modal fade" id="modalLainnya" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Lokasi serah terima lainnya</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+            </div>
+            <div class="modal-body">
+                <label class="form-label">Tulis nama lokasi yang kamu usulkan</label>
+                <input type="text" class="form-control" id="mlInput" maxlength="150" autocomplete="off" placeholder="Contoh: Kantin Fakultas Hukum">
+                <div class="text-small text-muted mt-2">Lokasi ini belum SafeZone Verified. Pembeli akan melihat peringatan sebelum hadir.</div>
+                <div class="text-danger text-small mt-1 d-none" id="mlError">Minimal 3 karakter.</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Batal</button>
+                <button type="button" class="btn btn-primary" id="mlSimpan">Simpan</button>
+            </div>
+        </div>
+    </div>
+</div>
+@endpush
+
+@push('scripts')
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const LAIN = '__lainnya__';
+    const sel = document.getElementById('selSafezone');
+    const val = document.getElementById('valTitik');
+    const note = document.getElementById('noteTitik');
+    const modalEl = document.getElementById('modalLainnya');
+    const input = document.getElementById('mlInput');
+    const err = document.getElementById('mlError');
+    const modal = new bootstrap.Modal(modalEl);
+    let prev = sel.value === LAIN ? sel.options[0].value : sel.value;
+
+    function render() {
+        const t = val.value.trim();
+        if (sel.value === LAIN && t) {
+            note.textContent = 'Lokasi usulan: ' + t + ' (belum SafeZone Verified) · ';
+            const a = document.createElement('a');
+            a.href = '#'; a.textContent = 'ubah';
+            a.addEventListener('click', e => { e.preventDefault(); buka(); });
+            note.appendChild(a);
+            note.classList.remove('d-none');
+        } else {
+            note.classList.add('d-none');
+        }
+    }
+    function buka() { input.value = val.value; err.classList.add('d-none'); modal.show(); }
+    function simpan() {
+        const t = input.value.trim().replace(/\s+/g, ' ');
+        if (t.length < 3) { err.classList.remove('d-none'); return; }
+        val.value = t; sel.value = LAIN; render(); modal.hide();
+    }
+
+    sel.addEventListener('change', () => {
+        if (sel.value === LAIN) { buka(); } else { prev = sel.value; val.value = ''; render(); }
+    });
+    modalEl.addEventListener('shown.bs.modal', () => input.focus());
+    modalEl.addEventListener('hidden.bs.modal', () => {
+        if (!val.value.trim()) sel.value = prev;   // batal tanpa isi: kembalikan pilihan semula
+        render();
+    });
+    document.getElementById('mlSimpan').addEventListener('click', simpan);
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); simpan(); } });
+    render();
+});
+</script>
+@endpush
+@endif

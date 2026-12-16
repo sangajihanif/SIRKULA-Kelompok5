@@ -26,6 +26,7 @@ class Listing extends Model
         'terima_tukar_tambah',
         'stok',
         'safezone_id',
+        'titik_cod_lainnya',
         'status',
         'jumlah_dilihat',
     ];
@@ -60,7 +61,7 @@ class Listing extends Model
     public function getKotaPenjualAttribute(): ?string { return $this->seller?->kota; }
     public function getRatingPenjualAttribute(): float { return (float) ($this->seller?->rating_rata ?? 0); }
     public function getUlasanPenjualAttribute(): int { return (int) ($this->seller?->jumlah_ulasan ?? 0); }
-    public function getNamaSafezoneAttribute(): ?string { return $this->safezone?->nama_lokasi; }
+   public function getNamaSafezoneAttribute(): ?string { return $this->safezone?->nama_lokasi ?? $this->titik_cod_lainnya; }
     public function getJenisSafezoneAttribute(): ?string { return $this->safezone?->jenis; }
     public function getGambarUtamaAttribute(): ?string { return $this->images->first()?->url_gambar; }
 }

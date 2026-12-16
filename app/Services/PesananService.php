@@ -102,6 +102,86 @@ class PesananService
         });
     }
 
+
+    // ------------------------------------------------------------------ voucher (sebelum dibayar)
+
+    /** Pembeli memasang / mengganti voucher pada pesanan yang belum dibayar; total tagihan dihitung ulang. */
+    public function pakaiVoucher(User $pembeli, int $orderId, string $kode): Order
+    {
+        return DB::transaction(function () use ($pembeli, $orderId, $kode) {
+            $order = Order::where('order_id', $orderId)->where('buyer_id', $pembeli->user_id)->lockForUpdate()->first();
+            if (!$order) {
+                throw new BisnisException('Pesanan tidak ditemukan');
+            }
+            if ($order->status !== 'MENUNGGU_PEMBAYARAN') {
+                throw new BisnisException('Voucher hanya dapat dipasang pada pesanan yang belum dibayar');
+            }
+
+            $voucher = Voucher::where('kode', strtoupper(trim($kode)))->lockForUpdate()->first();
+            if (!$voucher) {
+                throw new BisnisException('Kode voucher tidak ditemukan');
+            }
+            if ((int) $order->voucher_id === (int) $voucher->voucher_id) {
+                throw new BisnisException('Voucher ini sudah terpasang pada pesanan Anda');
+            }
+
+            $this->lepasVoucher($order);   // voucher lama dilepas dulu; ikut dibatalkan otomatis bila voucher baru gagal
+
+            $basis = $order->subtotal - $order->potongan_tukar_tambah;
+            $diskon = Hitung::diskonVoucher($voucher, (string) $order->items()->value('tipe_layanan'), $basis);
+            if ($diskon <= 0) {
+                throw new BisnisException('Voucher tidak dapat dipakai untuk pesanan ini (periksa masa berlaku, kuota, dan minimal belanja)');
+            }
+
+            $order->update([
+                'voucher_id' => $voucher->voucher_id, 'diskon_voucher' => $diskon,
+                'total_bayar' => $basis - $diskon + $order->biaya_layanan + $order->total_deposit,
+            ]);
+            VoucherUsage::create(['voucher_id' => $voucher->voucher_id, 'user_id' => $pembeli->user_id, 'order_id' => $order->order_id]);
+            $voucher->increment('terpakai');
+            Payment::where('order_id', $order->order_id)->where('status', 'PENDING')->update(['status' => 'KEDALUWARSA']);
+
+            return $order;
+        });
+    }
+
+    /** Pembeli melepas voucher dari pesanan yang belum dibayar. */
+    public function hapusVoucher(User $pembeli, int $orderId): Order
+    {
+        return DB::transaction(function () use ($pembeli, $orderId) {
+            $order = Order::where('order_id', $orderId)->where('buyer_id', $pembeli->user_id)->lockForUpdate()->first();
+            if (!$order) {
+                throw new BisnisException('Pesanan tidak ditemukan');
+            }
+            if ($order->status !== 'MENUNGGU_PEMBAYARAN') {
+                throw new BisnisException('Voucher hanya dapat dilepas pada pesanan yang belum dibayar');
+            }
+            if (!$order->voucher_id) {
+                throw new BisnisException('Pesanan ini tidak memakai voucher');
+            }
+
+            $this->lepasVoucher($order);
+            Payment::where('order_id', $order->order_id)->where('status', 'PENDING')->update(['status' => 'KEDALUWARSA']);
+
+            return $order;
+        });
+    }
+
+    /** Mengembalikan kuota voucher dan menghitung ulang total tagihan tanpa diskon. */
+    private function lepasVoucher(Order $order): void
+    {
+        if (!$order->voucher_id) {
+            return;
+        }
+
+        VoucherUsage::where('order_id', $order->order_id)->delete();
+        Voucher::where('voucher_id', $order->voucher_id)->where('terpakai', '>', 0)->decrement('terpakai');
+        $order->update([
+            'voucher_id' => null, 'diskon_voucher' => 0,
+            'total_bayar' => ($order->subtotal - $order->potongan_tukar_tambah) + $order->biaya_layanan + $order->total_deposit,
+        ]);
+    }
+
     // ------------------------------------------------------------------ pembatalan & refund
 
     /** Pembeli membatalkan (hanya sebelum penjual menerima). */
@@ -143,9 +223,9 @@ class PesananService
     // ------------------------------------------------------------------ respon penjual & serah terima (T3)
 
     /** Penjual menerima (SafeZone + jadwal) atau menolak pesanan yang sudah dibayar. */
-    public function respon(User $penjual, int $orderId, bool $terima, ?int $safezoneId, ?string $jadwal, ?string $alasan): Order
+        public function respon(User $penjual, int $orderId, bool $terima, ?int $safezoneId, ?string $jadwal, ?string $alasan, ?string $titikLainnya = null): Order
     {
-        return DB::transaction(function () use ($penjual, $orderId, $terima, $safezoneId, $jadwal, $alasan) {
+                return DB::transaction(function () use ($penjual, $orderId, $terima, $safezoneId, $jadwal, $alasan, $titikLainnya) {
             $order = Order::where('order_id', $orderId)->where('seller_id', $penjual->user_id)->lockForUpdate()->first();
             if (!$order) {
                 throw new BisnisException('Pesanan tidak ditemukan');
@@ -158,7 +238,10 @@ class PesananService
                 return $this->refund($order, 'Ditolak penjual' . ($alasan ? ': ' . $alasan : ''));
             }
 
-            if (!$safezoneId || !Safezone::where('safezone_id', $safezoneId)->where('is_verified', true)->exists()) {
+            if ($titikLainnya !== null) {
+                // titik usulan penjual: dipakai ulang / dibuat sebagai SafeZone belum terverifikasi
+                $safezoneId = $this->safezoneUsulan($titikLainnya, $penjual->kota);
+            } elseif (!$safezoneId || !Safezone::where('safezone_id', $safezoneId)->where('is_verified', true)->exists()) {
                 throw new BisnisException('Pilih SafeZone terverifikasi untuk serah terima');
             }
             if (!$jadwal || Carbon::parse($jadwal)->lte(now())) {
@@ -170,6 +253,21 @@ class PesananService
 
             return $order;
         });
+    }
+
+
+    /** Titik serah terima usulan penjual: pakai SafeZone bernama sama bila ada, kalau belum ada dibuat sebagai SafeZone belum terverifikasi. */
+    private function safezoneUsulan(string $nama, ?string $kota): int
+    {
+        $nama = mb_substr(trim(preg_replace('/\s+/', ' ', $nama)), 0, 150);
+
+        $ada = Safezone::whereRaw('lower(nama_lokasi) = ?', [mb_strtolower($nama)])->first();
+
+        return ($ada ?? Safezone::create([
+            'nama_lokasi' => $nama, 'jenis' => 'LAINNYA',
+            'alamat' => 'Diusulkan penjual (belum diverifikasi admin)',
+            'kota' => $kota ?: 'Surabaya', 'is_verified' => false,
+        ]))->safezone_id;
     }
 
     /** Pembeli / penjual menekan "Saya sudah di SafeZone"; bila keduanya sudah, order masuk tahap DIPERIKSA. */

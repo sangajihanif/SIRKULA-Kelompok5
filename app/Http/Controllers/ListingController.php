@@ -11,6 +11,7 @@ use App\Models\Safezone;
 use App\Models\TradeInOffer;
 use App\Services\PengajuanListingService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 /**
  * DATA MASTER M3 - Barang (Listing). Resource controller untuk pemilik listing (Role 2 / USER).
@@ -179,6 +180,15 @@ class ListingController extends Controller
         }
         $v['spesifikasi'] = $spek ?: null;
         $v['terima_tukar_tambah'] = $tipe === 'TUKAR_TAMBAH' || ($tipe === 'PRELOVED' && $request->boolean('terima_tukar_tambah'));
+                if (($v['category_id'] ?? null) === '__lainnya__') {
+        $v['category_id'] = $this->kategoriDariTeks((string) $request->input('kategori_lainnya'));
+        }
+        if (($v['safezone_id'] ?? null) === '__lainnya__') {
+            $v['safezone_id'] = null;
+            $v['titik_cod_lainnya'] = Str::of((string) $request->input('titik_cod_lainnya'))->squish()->limit(150, '')->toString();
+        } else {
+            $v['titik_cod_lainnya'] = null;
+        }
         $v['safezone_id'] = $v['safezone_id'] ?? null ?: null;
 
         if ($tipe === 'SEWA') {
@@ -201,5 +211,19 @@ class ListingController extends Controller
                 'is_utama' => $ada === 0 && $i === 0, 'urutan' => $ada + $i,
             ]);
         }
+    }
+    private function kategoriDariTeks(string $teks): int
+    {
+        $nama = Str::of($teks)->squish()->limit(100, '')->toString();
+        $slug = Str::slug($nama);
+
+        $ada = Category::whereRaw('lower(nama_kategori) = ?', [mb_strtolower($nama)])
+            ->when($slug !== '', fn ($q) => $q->orWhere('slug', $slug))
+            ->first();
+
+        return ($ada ?? Category::create([
+            'nama_kategori' => $nama,
+            'slug' => $slug ?: 'kategori-' . time(),
+        ]))->category_id;
     }
 }

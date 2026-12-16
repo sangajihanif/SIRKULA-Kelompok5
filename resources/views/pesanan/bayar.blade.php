@@ -47,6 +47,24 @@
                 @endif
             </div>
             <div class="col-12 col-lg-5">
+                                @if ($order->status === 'MENUNGGU_PEMBAYARAN')
+                    <div class="card mb-4"><div class="card-body">
+                        <h6>Kode Voucher</h6>
+                        @if ($order->voucher)
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div><span class="badge bg-success">{{ $order->voucher->kode }}</span> <span class="text-small text-muted">terpasang, hemat {{ Fmt::rp($order->diskon_voucher) }}</span></div>
+                                <form action="{{ route('pesanan.voucher.hapus', $order->order_id) }}" method="POST">@csrf @method('DELETE')<button class="btn btn-sm btn-outline-danger">Lepas</button></form>
+                            </div>
+                        @else
+                            <form action="{{ route('pesanan.voucher', $order->order_id) }}" method="POST" class="d-flex gap-2">
+                                @csrf
+                                <input type="text" name="voucher" class="form-control text-uppercase" placeholder="Masukkan kode voucher" maxlength="30" required>
+                                <button class="btn btn-outline-primary">Pakai</button>
+                            </form>
+                        @endif
+                        @if ($aktif)<div class="text-small text-muted mt-2">Mengubah voucher membatalkan tagihan yang sudah dibuat. Anda akan memilih metode pembayaran lagi.</div>@endif
+                    </div></div>
+                @endif
                 <div class="card"><div class="card-body text-small">
                     <h6>Rincian Pembayaran</h6>
                     <div class="d-flex justify-content-between"><span>Subtotal</span><span>{{ Fmt::rp($order->subtotal) }}</span></div>
